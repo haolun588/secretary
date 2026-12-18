@@ -160,3 +160,10 @@
 - [x] 新增 `get_real_desktop()`：PowerShell 輸出改用 UTF-8（`[Console]::OutputEncoding`，subprocess `encoding="utf-8", errors="replace"`）；讀不到桌面路徑時回傳空字串並改用後備路徑，不再中斷；建立捷徑失敗時印出 stderr
 - 測試狀態：`python -m pytest -q`：450 passed；`get_real_desktop()` 已驗證可取得存在的桌面路徑。
 - 已知問題：更換 `icon.ico` 後 Windows 圖示快取不會自動更新桌面捷徑，詳見 `docs/dev_logs/20261125_捷徑腳本編碼修正.md`。
+
+## 📌 藍牙體重計探測腳本 (2026-12-18 完成；尚待使用者在筆電實測)
+- [x] 新增 `scripts/scale_scan.py`（bleak）：`list` 列出附近 BLE 裝置、`watch` 監看廣播封包變化並以 `--target` 比對體重所在 byte、`explore` 連線列出 GATT 服務並訂閱 notify；可用 `--csv` 記錄封包
+- [x] 封包解析為純函式，新增 `tests/test_scale_scan.py`
+- [x] `requirements.txt` 新增 `bleak==3.1.0`
+- 測試狀態：語法檢查通過；`python -m pytest -q`：462 passed。雲端環境沒有藍牙，實際收封包尚未驗證。
+- 下一步：使用者實測確認體重的 byte 位置後，再設計整合進主程式的方式（尚未動 `main.py` 與 `ui/`）。

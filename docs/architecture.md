@@ -23,7 +23,8 @@ secretary/
 ├── scripts/                      # 開發/一次性工具腳本
 │   ├── create_shortcut.py        # 建立桌面捷徑與啟動 .bat
 │   ├── icon_generator.py         # 應用程式圖示產生器：QSvgRenderer 渲染 assets/logo.svg，輸出 icon.png（256）與多尺寸 icon.ico（各尺寸獨立渲染，手寫 PNG 內嵌 ICO）
-│   └── render_preview.py         # offscreen 視覺預覽：假資料（FakeStore / FakeConfig）渲染各畫面成 PNG，不連網、不讀 data/
+│   ├── render_preview.py         # offscreen 視覺預覽：假資料（FakeStore / FakeConfig）渲染各畫面成 PNG，不連網、不讀 data/
+│   └── scale_scan.py             # 藍牙體重計探測（bleak）：list／watch／explore，找出體重在廣播或 GATT 封包中的位置；尚未接入主程式
 ├── tests/                        # 自動化測試 (pytest；不連網、不開可見 GUI、不碰真實 data/)
 │   ├── conftest.py               # 專案根加入 sys.path、日誌導向暫存目錄、session 範圍單一 offscreen QApplication
 │   ├── test_autostart.py         # autostart 同步邏輯（假 winreg，不碰真 Registry）
