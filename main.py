@@ -19,7 +19,7 @@ from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 import PyQt6.QtWebEngineWidgets  # noqa: F401  需在建立 QApplication 前匯入
 
 from utils.logger import get_logger
-from utils.paths import asset_path, ensure_data_dirs, migrate_legacy_files
+from utils.paths import WEIGHT_LOG_PATH, asset_path, ensure_data_dirs, migrate_legacy_files
 
 logger = get_logger("main")
 try:
@@ -28,9 +28,11 @@ try:
 except Exception as _e:
     logger.exception("初始化 data/ 目錄或搬移舊檔失敗，繼續執行")
 
-from utils.config_manager import ConfigManager, save_config_or_warn
+from utils.config_manager import ConfigManager, get_height_cm, save_config_or_warn
 from utils.autostart import AutoStartManager
 from services.event_store import EventStore
+from services.scale_reader import ScaleReader
+from services.weight_store import WeightStore
 from ui import icons, theme
 from ui.main_window import MainWindow
 from ui.styles import apply_app_style
@@ -97,13 +99,22 @@ class SecretaryApp:
         self.event_store.operation_succeeded.connect(self.on_store_succeeded)
         self.event_store.sync_state_changed.connect(self.on_store_sync_state)
 
-        self.window = MainWindow(config_manager=ConfigManager, event_store=self.event_store)
+        # 體重：紀錄檔 + 藍牙體重計讀取（平常不掃描，按「開始秤重」才掃）
+        self.weight_store = WeightStore(WEIGHT_LOG_PATH)
+        self.weight_reader = ScaleReader(parent=self.app)
+
+        self.window = MainWindow(config_manager=ConfigManager, event_store=self.event_store,
+                                 weight_store=self.weight_store, weight_reader=self.weight_reader)
 
         # 設定頁面初始化狀態
         self.window.water_view.chk_water_enabled.setChecked(self.water_enabled)
         self.window.settings_view.chk_autostart.setChecked(self.autostart_enabled)
         self.window.settings_view.chk_minimize_to_tray.setChecked(self.minimize_to_tray)
         self.window.water_view.spin_interval.setValue(self.interval_minutes)
+        self.height_cm = get_height_cm(self.config)
+        self.config["height_cm"] = self.height_cm  # 手動改壞的值在這裡就正規化
+        self.window.settings_view.set_height_cm(self.height_cm)
+        self.window.weight_view.set_height_cm(self.height_cm)
 
         # 實時 1 秒背景倒數計時器
         self.second_timer = QTimer()
@@ -119,6 +130,7 @@ class SecretaryApp:
         self.window.settings_view.minimize_to_tray_signal.connect(self.on_minimize_to_tray_toggled)
         self.window.water_view.test_toast_requested.connect(self.trigger_water_toast)
         self.window.water_view.spin_interval.valueChanged.connect(self.on_interval_changed)
+        self.window.settings_view.height_cm_signal.connect(self.on_height_changed)
 
     def init_single_instance_server(self):
         """啟動 QLocalServer 監聽重複啟動的喚醒訊號"""
@@ -263,6 +275,12 @@ class SecretaryApp:
         self.config["interval_minutes"] = minutes
         self.save_config()
 
+    def on_height_changed(self, height_cm):
+        self.height_cm = get_height_cm({"height_cm": height_cm})
+        self.config["height_cm"] = self.height_cm
+        self.save_config()
+        self.window.weight_view.set_height_cm(self.height_cm)
+
     def show_main_window(self):
         self.window.show()
         self.window.setWindowState(self.window.windowState() & ~Qt.WindowState.WindowMinimized | Qt.WindowState.WindowActive)
@@ -283,6 +301,9 @@ class SecretaryApp:
     def quit_app(self):
         logger.info("正在退出 Secretary 小助理...")
         self.second_timer.stop()
+        reader = getattr(self, "weight_reader", None)
+        if reader is not None:
+            reader.shutdown()
         self.event_store.shutdown()
         QLocalServer.removeServer(SINGLE_INSTANCE_SOCKET)
         self.tray_icon.hide()

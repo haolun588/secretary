@@ -66,6 +66,7 @@ class DatePopupButton(QPushButton):
         super().__init__(parent)
         self.setObjectName("DatePopupButton")
         self.selected_date = default_date or QDate.currentDate()
+        self.minimum_date = None  # 設定後，彈出日曆不可選更早的日期
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIcon(icons.icon("calendar", theme.TEXT_SECONDARY, theme.ICON_SM))
         self.setIconSize(QSize(theme.ICON_SM, theme.ICON_SM))
@@ -99,6 +100,8 @@ class DatePopupButton(QPushButton):
         layout.setContentsMargins(theme.SPACE_2, theme.SPACE_2, theme.SPACE_2, theme.SPACE_2)
 
         cal = QCalendarWidget(popup)
+        if self.minimum_date is not None:
+            cal.setMinimumDate(self.minimum_date)
         cal.setSelectedDate(self.selected_date)
         cal.setGridVisible(False)
         cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)

@@ -430,6 +430,37 @@ QLabel#AccountStatus[state="ok"] { color: {SUCCESS}; }
 QLabel#AccountStatus[state="error"] { color: {DANGER}; }
 """
 
+_WEIGHT = """
+QWidget#WeightPage { background: {BG}; }
+QWidget#WeightScrollContent { background: {BG}; }
+QFrame#WeightCard {
+    background: {SURFACE_1};
+    border: 1px solid {BORDER};
+    border-radius: {RADIUS_MD}px;
+}
+QFrame#WeightBanner {
+    background: {SURFACE_2};
+    border: 1px solid {WARNING};
+    border-radius: {RADIUS_MD}px;
+}
+QLabel#WeightBannerText { color: {WARNING}; font-size: {FONT_XS}px; }
+QLabel#WeightCaption { font-size: {FONT_XS}px; color: {TEXT_SECONDARY}; }
+QLabel#WeightValue { font-size: {FONT_DISPLAY}px; font-weight: {WEIGHT_SEMIBOLD}; color: {TEXT_PRIMARY}; }
+QLabel#WeightValue[dim="true"] { color: {TEXT_MUTED}; }
+QLabel#WeightUnit { font-size: {FONT_MD}px; color: {TEXT_SECONDARY}; padding-bottom: {SPACE_2}px; }
+QLabel#WeightNote { font-size: {FONT_XS}px; color: {TEXT_SECONDARY}; }
+QLabel#WeightNote[tone="warning"] { color: {WARNING}; }
+QLabel#WeightNote[tone="ok"] { color: {SUCCESS}; }
+QLabel#WeightStat { font-size: {FONT_XL}px; font-weight: {WEIGHT_SEMIBOLD}; color: {TEXT_PRIMARY}; }
+QLabel#WeightHint { font-size: {FONT_XS}px; color: {TEXT_MUTED}; }
+QFrame#WeightRow { background: transparent; border: none; border-top: 1px solid {BORDER}; }
+QFrame#WeightRow:hover { background: {HOVER}; }
+QLabel#WeightRowTime { font-size: {FONT_SM}px; color: {TEXT_PRIMARY}; }
+QLabel#WeightRowSource { font-size: {FONT_XS}px; color: {TEXT_SECONDARY}; }
+QLabel#WeightRowKg { font-size: {FONT_SM}px; font-weight: {WEIGHT_SEMIBOLD}; color: {TEXT_PRIMARY}; }
+QWidget#WeightChart { background: transparent; }
+"""
+
 _TOAST = """
 QFrame#ToastCard {
     background: {SURFACE_2};
@@ -452,7 +483,7 @@ QToolButton#ToastClose {
 """
 
 _SECTIONS = (_BASE, _BUTTONS, _INPUTS, _CHECK_SWITCH, _MENU, _SCROLLBAR, _TOOLTIP,
-             _NAV, _TOOLBAR, _SEGMENTED, _SYNC_BADGE, _PANEL, _DIALOG, _SETTINGS, _TOAST)
+             _NAV, _TOOLBAR, _SEGMENTED, _SYNC_BADGE, _PANEL, _DIALOG, _SETTINGS, _WEIGHT, _TOAST)
 
 
 def app_stylesheet():

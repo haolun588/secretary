@@ -167,3 +167,16 @@
 - [x] `requirements.txt` 新增 `bleak==3.1.0`
 - 測試狀態：語法檢查通過；`python -m pytest -q`：462 passed。雲端環境沒有藍牙，實際收封包尚未驗證。
 - 下一步：使用者實測確認體重的 byte 位置後，再設計整合進主程式的方式（尚未動 `main.py` 與 `ui/`）。
+
+## 📌 體重分頁 (2026-12-18 完成；2026-12-19 使用者試用後確認可以)
+- [x] 側欄新增「體重」頁（頁面順序：日曆 0／喝水 1／MLB 2／體重 3／設定 4），`PAGE_WEIGHT=3`、`PAGE_SETTINGS=4`，相關測試與預覽腳本已更新
+- [x] `services/scale_reader.py`：`parse_packet`（實機驗證過的 15 byte 封包格式）與 `ScaleReader`（背景 thread + asyncio + BleakScanner；只有按「開始秤重」才掃描；60 秒逾時、取消即時喚醒、session token 丟棄遲到訊號、定住後 60 秒內相同結果略過、錯誤訊息分類）
+- [x] `services/weight_store.py`：`WeightStore` 原子寫入 `data/weight_log.json`、寫入失敗回滾、損毀先備份、讀取 OSError／備份失敗／較新版本不覆蓋
+- [x] `ui/weight_view.py`／`weight_chart.py`／`weight_dialog.py`：摘要卡、30 天／90 天／全部趨勢圖（QPainter 自繪）、歷史紀錄（分批顯示更多、刪除確認）、手動新增
+- [x] 設定頁新增「身高」（`height_cm`，0 為未設定、上限 250、keyboardTracking 關閉），變更後體重頁 BMI 即時更新
+- [x] `scripts/render_preview.py` 加入體重頁（有資料／空資料／偵測中／量測中，假資料），並補上缺少的 `QtWebEngineWidgets` 匯入（先前含主視窗的畫面無法渲染）
+- [x] `tests/conftest.py` 新增 session 守衛：測試期間不得建立或改動真實的 `data/weight_log.json`
+- 審查後補強：`ScaleReader` 任何結束路徑（含 bleak 的 `asyncio.CancelledError`、start/stop 卡住或丟例外）都保證一個終結訊號，啟動逾時約 10 秒；同一時間多筆維持加入順序；時間限制 2000–2100 年；身高 1–49 視為未設定、SpinBox 無焦點時忽略滾輪；忽略未來時間的紀錄；手動新增的時間未修改時用實際現在時間。
+- 已知問題：體重趨勢圖資料量很大時（數千筆以上）繪製效能尚未最佳化；掃描途中關閉藍牙，要等到逾時才會提示。
+- 測試狀態：語法檢查通過；`python -m pytest -q`：649 passed。2026-12-19 使用者試用後確認可以（單元測試皆使用假 scanner）。
+- 不做體脂：廣播的阻抗欄位是固定值，沒有可用資訊（見 `docs/dev_logs/20261218_體重分頁.md`）。

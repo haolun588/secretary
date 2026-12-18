@@ -162,3 +162,74 @@ def test_water_controls_removed_from_settings(view):
     for name in ("chk_water_enabled", "spin_interval", "test_btn", "scroll_to_water",
                  "water_enabled_signal", "test_toast_requested"):
         assert not hasattr(view, name), name
+
+
+# ---------------------------------------------------------------- 身高
+
+def test_height_row_defaults_unset(view):
+    assert view.spin_height.value() == view.spin_height.minimum()
+    assert view.spin_height.specialValueText() == "未設定"
+    assert view.spin_height.maximum() == 250
+    assert view.spin_height.suffix() == " 公分"
+
+
+def test_height_signal_on_commit(view):
+    got = []
+    view.height_cm_signal.connect(got.append)
+    view.spin_height.setValue(175)
+    assert got == [175]
+
+
+def test_height_keyboard_tracking_disabled_so_intermediate_values_do_not_emit(view):
+    """打 175 時不得因為 1、17 這些中途值重複發出訊號／存檔。"""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtCore import Qt
+    assert not view.spin_height.keyboardTracking()
+    got = []
+    view.height_cm_signal.connect(got.append)
+    view.spin_height.lineEdit().selectAll()
+    for ch in "175":
+        QTest.keyClicks(view.spin_height.lineEdit(), ch)
+    assert got == []
+    QTest.keyClick(view.spin_height.lineEdit(), Qt.Key.Key_Return)
+    assert got == [175]
+
+
+def test_set_height_cm_does_not_emit_and_sanitizes(view):
+    got = []
+    view.height_cm_signal.connect(got.append)
+    view.set_height_cm(168)
+    assert view.spin_height.value() == 168
+    view.set_height_cm("bad")
+    assert view.spin_height.value() == view.spin_height.minimum()
+    view.set_height_cm(9999)
+    assert view.spin_height.value() == view.spin_height.minimum()
+    view.set_height_cm(30)  # 1–49 視為未設定
+    assert view.spin_height.value() == view.spin_height.minimum()
+    assert got == []
+
+
+def test_height_unset_emits_zero_and_arrow_up_reaches_minimum_valid(view):
+    got = []
+    view.height_cm_signal.connect(got.append)
+    view.spin_height.setValue(170)
+    view.spin_height.setValue(view.spin_height.minimum())
+    assert got == [170, 0]
+    view.spin_height.stepUp()  # 從「未設定」往上一格不會卡在 1–49
+    assert got[-1] == 50
+
+
+def test_height_wheel_ignored_without_focus(view):
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    view.spin_height.setValue(170)
+    got = []
+    view.height_cm_signal.connect(got.append)
+    ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                     Qt.ScrollPhase.NoScrollPhase, False)
+    assert not view.spin_height.hasFocus()
+    view.spin_height.wheelEvent(ev)
+    assert view.spin_height.value() == 170
+    assert got == []
+    assert not ev.isAccepted()  # 事件交給外層捲動區

@@ -18,8 +18,27 @@ DEFAULT_CONFIG = {
     "autostart": False,
     "minimize_to_tray": True,
     "google_account": "",
+    "height_cm": 0,  # 身高（公分），0 代表未設定；體重頁用來算 BMI
     "last_updated": ""
 }
+
+HEIGHT_CM_MIN = 50  # 1–49 視為未設定，避免 BMI 出現荒謬值
+HEIGHT_CM_MAX = 250
+
+
+def get_height_cm(config):
+    """從設定取出身高（公分）；未設定或手動改壞的值（非數字、低於 50、超過 250、bool）一律回傳 0。"""
+    try:
+        value = (config or {}).get("height_cm", 0)
+    except AttributeError:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    if value != value or value in (float("inf"), float("-inf")):
+        return 0
+    value = int(value)
+    return value if HEIGHT_CM_MIN <= value <= HEIGHT_CM_MAX else 0
+
 
 class ConfigManager:
     @staticmethod

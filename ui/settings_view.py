@@ -7,12 +7,13 @@ ui/settings_view.py
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea,
-    QVBoxLayout, QWidget,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from ui import icons, theme
 from ui.confirm_dialog import ConfirmDialog
 from ui.styles import repolish
+from utils.config_manager import HEIGHT_CM_MAX, HEIGHT_CM_MIN, get_height_cm
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -57,9 +58,27 @@ def make_switch(parent):
     return chk
 
 
+_HEIGHT_UNSET_VALUE = HEIGHT_CM_MIN - 1  # SpinBox 的最小值，以特殊文字「未設定」顯示，對應設定值 0
+
+
+class HeightSpinBox(QSpinBox):
+    """沒有焦點時忽略滾輪（交給外層捲動區），避免捲動頁面時意外改到身高並存檔。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event):
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
 class SettingsView(QWidget):
     autostart_signal = pyqtSignal(bool)
     minimize_to_tray_signal = pyqtSignal(bool)
+    height_cm_signal = pyqtSignal(int)
 
     def __init__(self, event_store, parent=None):
         super().__init__(parent)
@@ -131,6 +150,20 @@ class SettingsView(QWidget):
             SettingsRow("開機自動啟動", "登入 Windows 後在背景自動啟動", self.chk_autostart),
             SettingsRow("關閉視窗時縮到系統匣", "按下視窗關閉鈕時保留在系統匣繼續執行",
                         self.chk_minimize_to_tray),
+        ])
+
+        # ---- 個人資料 ----
+        self.spin_height = HeightSpinBox(self._container)
+        self.spin_height.setRange(_HEIGHT_UNSET_VALUE, HEIGHT_CM_MAX)
+        self.spin_height.setSpecialValueText("未設定")  # 最小值 = 未設定（設定檔存 0）
+        self.spin_height.setSuffix(" 公分")
+        self.spin_height.setMinimumWidth(theme.SETTINGS_CONTROL_W)
+        # 輸入中途值（打 175 時的 1、17）不要觸發變更與存檔；按 Enter 或離開欄位才送出
+        self.spin_height.setKeyboardTracking(False)
+        self.spin_height.valueChanged.connect(self.on_height_changed)
+
+        self._add_section(layout, "個人資料", [
+            SettingsRow("身高", "用來計算體重頁的 BMI", self.spin_height),
         ])
 
         # ---- Google 日曆 ----
@@ -275,3 +308,13 @@ class SettingsView(QWidget):
 
     def on_minimize_to_tray_toggled(self, checked):
         self.minimize_to_tray_signal.emit(checked)
+
+    def on_height_changed(self, value):
+        self.height_cm_signal.emit(0 if value <= _HEIGHT_UNSET_VALUE else int(value))
+
+    def set_height_cm(self, value):
+        """依設定檔的值顯示身高（不發出訊號）；非法值視為未設定。"""
+        height = get_height_cm({"height_cm": value})
+        self.spin_height.blockSignals(True)
+        self.spin_height.setValue(height if height else _HEIGHT_UNSET_VALUE)
+        self.spin_height.blockSignals(False)

@@ -21,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import PyQt6.QtWebEngineWidgets  # noqa: E402,F401  須在建立 QApplication 前匯入（MLB 頁用）
 from PyQt6.QtCore import QObject, Qt, pyqtSignal  # noqa: E402
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout,  # noqa: E402
                              QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
@@ -128,7 +129,7 @@ class FakeConfig:
 
     def load_config(self):
         return {"water_enabled": True, "autostart": False, "interval_minutes": 30,
-                "minimize_to_tray": True}
+                "minimize_to_tray": True, "height_cm": 172}
 
     def save_config(self, data):
         return True
@@ -283,6 +284,71 @@ def build_main_water():
     return win
 
 
+class FakeScaleReader(QObject):
+    """ScaleReader 的替身：同名 signals 與方法，不掃描藍牙。"""
+
+    measuring = pyqtSignal(float)
+    finished = pyqtSignal(float)
+    failed = pyqtSignal(str)
+    cancelled = pyqtSignal()
+
+    def start(self):
+        return True
+
+    def cancel(self):
+        pass
+
+    def shutdown(self):
+        pass
+
+
+def make_fake_weight_store(with_data=True):
+    """記憶體版 WeightStore + 假資料（約 75 天、起伏下降的體重；非任何人的真實數值）。"""
+    import math
+    from services.weight_store import WeightStore
+    store = WeightStore()
+    if with_data:
+        now = datetime.now().astimezone()
+        for i in range(75, -1, -1):
+            if i % 3 == 2:
+                continue
+            kg = 72.0 + 3.0 * (i / 75.0) + 0.6 * math.sin(i * 0.9)
+            when = (now - timedelta(days=i)).replace(hour=7, minute=30 + (i % 20), second=0, microsecond=0)
+            store.add(round(kg, 2), time=when, source="manual" if i % 11 == 0 else "scale")
+    return store
+
+
+def _build_weight(with_data=True, state="idle"):
+    from ui.main_window import MainWindow
+    from ui.nav_sidebar import PAGE_WEIGHT
+    reader = FakeScaleReader()
+    win = MainWindow(FakeConfig(), FakeStore(), weight_store=make_fake_weight_store(with_data),
+                     weight_reader=reader)
+    win.sidebar.set_countdown(8 * 60 + 42)
+    win.sidebar.set_active_page(PAGE_WEIGHT)
+    if state in ("detecting", "measuring"):
+        win.weight_view.start_measuring()
+    if state == "measuring":
+        reader.measuring.emit(71.86)
+    return win
+
+
+def build_weight():
+    return _build_weight(True)
+
+
+def build_weight_empty():
+    return _build_weight(False)
+
+
+def build_weight_detecting():
+    return _build_weight(True, "detecting")
+
+
+def build_weight_measuring():
+    return _build_weight(True, "measuring")
+
+
 def _build_settings(authenticated):
     from ui.nav_sidebar import PAGE_SETTINGS
     from ui.main_window import MainWindow
@@ -294,6 +360,7 @@ def _build_settings(authenticated):
     view = win.settings_view
     view.chk_autostart.setChecked(cfg["autostart"])
     view.chk_minimize_to_tray.setChecked(cfg["minimize_to_tray"])
+    view.set_height_cm(cfg["height_cm"])
     store.auth_state_changed.emit(authenticated)
     return win
 
@@ -364,6 +431,10 @@ SCREENS = {
     "main_week": (build_main_week, theme.WINDOW_W, theme.WINDOW_H),
     "main_day": (build_main_day, theme.WINDOW_W, theme.WINDOW_H),
     "main_month_empty": (build_main_month_empty, theme.WINDOW_W, theme.WINDOW_H),
+    "weight": (build_weight, theme.WINDOW_W, theme.WINDOW_H),
+    "weight_empty": (build_weight_empty, theme.WINDOW_W, theme.WINDOW_H),
+    "weight_detecting": (build_weight_detecting, theme.WINDOW_W, theme.WINDOW_H),
+    "weight_measuring": (build_weight_measuring, theme.WINDOW_W, theme.WINDOW_H),
     "settings": (build_settings, theme.WINDOW_W, theme.WINDOW_H),
     "settings_connected": (build_settings_connected, theme.WINDOW_MIN_W, theme.WINDOW_MIN_H),
     "dialog_new": (build_dialog_new, None, None),

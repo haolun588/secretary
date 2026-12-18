@@ -7,7 +7,7 @@ pytest.importorskip("PyQt6.QtWidgets")
 
 from ui import theme  # noqa: E402
 from ui.nav_sidebar import (  # noqa: E402
-    PAGE_CALENDAR, PAGE_MLB, PAGE_SETTINGS, PAGE_WATER, NavSidebar, format_countdown,
+    PAGE_CALENDAR, PAGE_MLB, PAGE_SETTINGS, PAGE_WATER, PAGE_WEIGHT, NavSidebar, format_countdown,
 )
 
 
@@ -103,7 +103,7 @@ def test_set_active_page(sidebar):
 
 
 def test_page_constants_follow_button_order():
-    assert (PAGE_CALENDAR, PAGE_WATER, PAGE_MLB, PAGE_SETTINGS) == (0, 1, 2, 3)
+    assert (PAGE_CALENDAR, PAGE_WATER, PAGE_MLB, PAGE_WEIGHT, PAGE_SETTINGS) == (0, 1, 2, 3, 4)
     assert not hasattr(NavSidebar, "water_requested")
 
 
@@ -179,9 +179,10 @@ def test_main_window_sizes_use_tokens(window):
 
 
 def test_main_window_public_attributes(window):
-    assert window.stacked_widget.count() == 4
+    assert window.stacked_widget.count() == 5
     assert window.stacked_widget.widget(PAGE_CALENDAR) is window.calendar_view
     assert window.stacked_widget.widget(PAGE_WATER) is window.water_view
+    assert window.stacked_widget.widget(PAGE_WEIGHT) is window.weight_view
     assert window.stacked_widget.widget(PAGE_SETTINGS) is window.settings_view
     assert window.stacked_widget.currentIndex() == 0
     assert not hasattr(window, "on_water_requested")
@@ -216,3 +217,26 @@ def test_close_event_respects_minimize_to_tray(_session_qapplication, tmp_path):
     assert not ev2.isAccepted()
     win.deleteLater()
     win2.deleteLater()
+
+
+def test_weight_button_and_page(window):
+    window.sidebar.btn_weight.click()
+    assert window.stacked_widget.currentWidget() is window.weight_view
+    assert window.sidebar.btn_weight.isChecked()
+    window.sidebar.btn_settings.click()
+    assert window.stacked_widget.currentWidget() is window.settings_view
+    assert not window.sidebar.btn_weight.isChecked()
+
+
+def test_set_active_page_weight(sidebar):
+    pages = []
+    sidebar.page_changed.connect(pages.append)
+    sidebar.set_active_page(PAGE_WEIGHT)
+    assert sidebar.btn_weight.isChecked()
+    assert pages == [PAGE_WEIGHT]
+
+
+def test_main_window_default_weight_store_is_in_memory(window):
+    """未注入 weight_store 時不得指向真實的 data/weight_log.json。"""
+    assert window.weight_store._path is None
+    assert window.weight_reader is None

@@ -38,3 +38,19 @@ def _session_qapplication():
     # QtWebEngine（Chromium）需要非空 argv，空 argv 呼叫 QWebEngineView.page() 會原生崩潰
     app = QApplication.instance() or QApplication(sys.argv[:1] or ["pytest"])
     yield app
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_weight_log_untouched():
+    """整個測試 session 不得建立或改動真實的 data/weight_log.json（只比對存在與否與 mtime，不讀內容）。"""
+    from utils.paths import WEIGHT_LOG_PATH
+
+    def snapshot():
+        try:
+            return os.stat(WEIGHT_LOG_PATH).st_mtime_ns
+        except OSError:
+            return None
+
+    before = snapshot()
+    yield
+    assert snapshot() == before, "測試不應讀寫真實的 data/weight_log.json"

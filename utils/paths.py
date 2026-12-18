@@ -15,6 +15,7 @@ LOGS_DIR = os.path.join(DATA_DIR, "logs")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 CREDENTIALS_PATH = os.path.join(DATA_DIR, "credentials.json")
 TOKEN_PATH = os.path.join(DATA_DIR, "token.json")
+WEIGHT_LOG_PATH = os.path.join(DATA_DIR, "weight_log.json")
 
 _LEGACY_FILES = ("config.json", "credentials.json", "token.json")
 

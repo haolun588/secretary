@@ -49,3 +49,8 @@ def test_migrate_single_failure_does_not_affect_others(monkeypatch, tmp_path):
     assert sorted(result["moved"]) == ["config.json", "token.json"]
     assert [n for n, _ in result["failed"]] == ["credentials.json"]
     assert (project / "credentials.json").exists()
+
+
+def test_weight_log_path_is_inside_data_dir():
+    assert os.path.dirname(paths.WEIGHT_LOG_PATH) == paths.DATA_DIR
+    assert os.path.basename(paths.WEIGHT_LOG_PATH) == "weight_log.json"

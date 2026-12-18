@@ -18,13 +18,14 @@ secretary/
 │   └── dev_logs/                 # 開工/收工日誌目錄 (YYYYMMDD_主題.md)
 ├── data/                         # 執行期資料 (不進版控，整個資料夾被 .gitignore 排除)
 │   ├── config.json / credentials.json / token.json
+│   ├── weight_log.json           # 體重紀錄（{"version":1,"records":[...]}）；損毀時備份為 weight_log.corrupt-時間戳.json
 │   └── logs/                     # secretary.log，由 utils/logger.py 寫入，輪替 1MB x 3
 ├── main.py                       # 主程式入口：托盤、單一實例、喝水計時（WaterCountdown）、EventStore 建立與注入、toast 堆疊、套用全域樣式
 ├── scripts/                      # 開發/一次性工具腳本
 │   ├── create_shortcut.py        # 建立桌面捷徑與啟動 .bat
 │   ├── icon_generator.py         # 應用程式圖示產生器：QSvgRenderer 渲染 assets/logo.svg，輸出 icon.png（256）與多尺寸 icon.ico（各尺寸獨立渲染，手寫 PNG 內嵌 ICO）
 │   ├── render_preview.py         # offscreen 視覺預覽：假資料（FakeStore / FakeConfig）渲染各畫面成 PNG，不連網、不讀 data/
-│   └── scale_scan.py             # 藍牙體重計探測（bleak）：list／watch／explore，找出體重在廣播或 GATT 封包中的位置；尚未接入主程式
+│   └── scale_scan.py             # 藍牙體重計探測（bleak）：list／watch／explore，找出體重在廣播或 GATT 封包中的位置；探測用途，正式功能見 services/scale_reader.py
 ├── tests/                        # 自動化測試 (pytest；不連網、不開可見 GUI、不碰真實 data/)
 │   ├── conftest.py               # 專案根加入 sys.path、日誌導向暫存目錄、session 範圍單一 offscreen QApplication
 │   ├── test_autostart.py         # autostart 同步邏輯（假 winreg，不碰真 Registry）
@@ -32,14 +33,16 @@ secretary/
 ├── services/                     # Google 日曆同步層（不含 UI 繪製）
 │   ├── event_mapping.py          # 純函式：色彩<->等級、Google event<->內部 dict、全天 end 換算、patch body、month_range、系統時區
 │   ├── google_client.py          # Google Calendar API 薄封裝（同步阻塞，須在背景執行緒呼叫；httplib2 逾時 15 秒；OAuth 逾時 180 秒）
-│   └── event_store.py            # EventStore(QObject)：行程資料唯一來源、signals、ThreadPoolRunner / DaemonThreadRunner
+│   ├── event_store.py            # EventStore(QObject)：行程資料唯一來源、signals、ThreadPoolRunner / DaemonThreadRunner
+│   ├── scale_reader.py           # 藍牙體重計讀取：parse_packet 純函式、ScaleReader(QObject)（背景 daemon thread + asyncio + BleakScanner，只有按「開始秤重」才掃描；session token 丟棄遲到訊號、啟動約 10 秒與整體 60 秒逾時、重複結果略過）
+│   └── weight_store.py           # 體重紀錄儲存（純 Python）：WeightRecord／WeightStore，原子寫入 data/weight_log.json、損毀備份、讀取失敗不覆蓋
 ├── ui/
 │   ├── theme.py                  # 設計 token（顏色、字級、間距、圓角、版面尺寸、PRIORITY_*）與 qss() 範本替換；純資料，不依賴 PyQt6
 │   ├── styles.py                 # 全域 QSS（依元件分段：按鈕、輸入、開關、選單、捲軸、導覽、工具列、面板、對話框、設定、toast…）、build_palette、apply_app_style、qcolor、make_font、fit_text、repolish
 │   ├── icons.py                  # SVG 圖示載入與上色：icon()/pixmap()，處理高 DPI；QSS 用的上色圖示匯出
 │   ├── components.py             # 共用元件：IconButton、SegmentedControl、SyncStatusBadge、LevelDot、level_color、level_bg、level_text、sync_state_presentation
-│   ├── nav_sidebar.py            # 52px 圖示導覽列：Logo／日曆／喝水／MLB／設定（checkable 互斥）＋底部喝水倒數（set_countdown、format_countdown）
-│   ├── main_window.py            # 主視窗外框：NavSidebar + QStackedWidget(CalendarView, WaterView, MlbView, SettingsView)，首次顯示啟用深色標題列，closeEvent 縮到托盤
+│   ├── nav_sidebar.py            # 52px 圖示導覽列：Logo／日曆／喝水／MLB／體重／設定（checkable 互斥）＋底部喝水倒數（set_countdown、format_countdown）
+│   ├── main_window.py            # 主視窗外框：NavSidebar + QStackedWidget(CalendarView, WaterView, MlbView, WeightView, SettingsView)，首次顯示啟用深色標題列，closeEvent 縮到托盤
 │   ├── calendar_view.py          # 日曆頁：工具列（標題、‹ ›、今天、月/週/日、同步徽章、新增）+ 視圖區 + 右側面板；串接 EventStore
 │   ├── calendar_logic.py         # 日曆純邏輯（不 import Qt widgets）：月格日期、週日期、行程日期解析、即將到來規則、還有 N 天、時間軸重疊分欄
 │   ├── month_grid.py             # 月視圖（QPainter 自繪）
@@ -50,6 +53,9 @@ secretary/
 │   ├── settings_view.py          # 設定頁：段落式清單（一般、Google 日曆）；喝水提醒已移至 water_view.py
 │   ├── water_view.py             # 喝水提醒頁：大字倒數（set_countdown，None 顯示「已停用」）＋啟用開關、提醒間隔、測試按鈕
 │   ├── mlb_view.py               # MLB 每日頁：頂部標題＋「重新整理」，QWebEngineView 內嵌 MLB_DAILY_URL（首次顯示才建立並載入）；載入失敗顯示提示 QLabel；新視窗請求交給系統瀏覽器
+│   ├── weight_view.py            # 體重頁：摘要卡（最新體重／BMI／與上次差值／開始秤重）、趨勢卡（30 天／90 天／全部）、歷史卡（新到舊、刪除、分批顯示更多、手動新增）
+│   ├── weight_chart.py           # 體重趨勢折線圖（QPainter 自繪）：X 依真實時間、Y 好看刻度、hover 提示；點很多時只畫線與最新點
+│   ├── weight_dialog.py          # 手動新增體重對話框（日期時間不可晚於現在、體重 20–200 公斤）
 │   ├── toast_window.py           # ToastWindow（info/water/danger、按鈕、關閉鈕、hover 暫停）與 ToastStack（多則堆疊與重排）
 │   └── tray_menu.py              # 托盤右鍵選單建構（圖示、無 emoji）
 └── utils/
@@ -76,11 +82,21 @@ secretary/
 - 深色標題列：`utils/win_titlebar.py` 只呼叫 DWM 視窗屬性（不碰 Registry），主視窗與對話框 showEvent 時啟用。
 
 ### 2.2 日曆頁結構與設計取捨
-- **導覽**：`NavSidebar` 為 52px 圖示列。頁面順序為 日曆(0)／喝水(1)／MLB(2)／設定(3)，與側欄按鈕順序一致（`PAGE_CALENDAR`／`PAGE_WATER`／`PAGE_MLB`／`PAGE_SETTINGS`），四顆按鈕都走 `set_active_page`。喝水為獨立頁面（`WaterView`）：頂部大字倒數，下方沿用設定頁的卡片列放開關、間隔、測試；`main.py` 每秒同時餵導覽列與喝水頁。
+- **導覽**：`NavSidebar` 為 52px 圖示列。頁面順序為 日曆(0)／喝水(1)／MLB(2)／體重(3)／設定(4)，與側欄按鈕順序一致（`PAGE_CALENDAR`／`PAGE_WATER`／`PAGE_MLB`／`PAGE_WEIGHT`／`PAGE_SETTINGS`），五顆按鈕都走 `set_active_page`。喝水為獨立頁面（`WaterView`）：頂部大字倒數，下方沿用設定頁的卡片列放開關、間隔、測試；`main.py` 每秒同時餵導覽列與喝水頁。
 - **MLB 內嵌頁**：`MlbView` 以 `QWebEngineView` 內嵌 `https://haolun588.github.io/MLB-daily/index.html`（常數 `MLB_DAILY_URL`）。第一次顯示該頁才建立 view 並載入（延遲載入，不拖慢啟動）；`loadFinished(False)` 時顯示「無法載入 MLB 頁面，請檢查網路後按重新整理」；網頁開新視窗（`newWindowRequested`）改由 `QDesktopServices` 用系統瀏覽器開啟。QtWebEngine 要求在建立 `QApplication` 前先 `import PyQt6.QtWebEngineWidgets`，故 `main.py` 與 `tests/conftest.py` 都有此 import。`main.py` 另在匯入 PyQt6 前設定 `QT_WIDGETS_RHI=1`（可由環境變數覆寫），避免第一次顯示 MLB 頁時 Qt 重建主視窗而閃爍。
 - **自繪而非現成元件**：月視圖、時間軸以 QPainter 自繪，不用 `QCalendarWidget` 或 `QTableView`+delegate。理由：格內色條 chip、「+N」、今天淡底需精細控制；命中測試是純幾何，可直接單元測試；時間軸的重疊並排分欄與現在時間線，標準元件無法表達。（`DatePopupButton` 彈出的小月曆仍是 `QCalendarWidget`，僅供挑日期。）
 - **純邏輯分離**：`calendar_logic.py` 不依賴 Qt widgets，涵蓋月格 42 格、週日期、`parse_event_dates`、`upcoming`、`timed_layout` 等，有完整單元測試。
 - **右側面板**：「即將到來」規則為明天以後依等級 30/7/3 天內、含進行中行程、排除已結束的定時行程、今天開始的只出現在選取日清單；另有選取日清單與等級圖例。
+
+### 2.2.1 體重頁與藍牙體重計
+- **只在按下「開始秤重」才掃描**：`ScaleReader` 平常不做任何藍牙動作；`start()` 才開背景 daemon thread，內部跑自己的 asyncio loop 與 `BleakScanner`（bleak 在執行緒內延遲 import，絕不阻塞 Qt 主執行緒）。被動接收 BLE 廣播，不連線，因此手機的 OKOK app 若先連上體重計會收不到。
+- **封包格式**（manufacturer data 接回 little-endian 2 byte company id，共 15 byte）：`[0]=0xC0`、`[1]` 量測序號（定住時 +1）、`[2:4]` 體重 big-endian /100 公斤、`[8]` 0x25 已定住／0x24 未定住或待機、`[9:15]` 裝置 MAC。辨識條件為長度、`0xC0`、旗標與 MAC 同廣播位址，不寫死裝置位址；體重 20–200 公斤才算有效。
+- **session 與取消**：每次 `start()` 是一個 session（token）；取消、逾時（60 秒）、新 session 開始後，舊 session 遲到的訊號一律丟棄，每個 session 最多一個終結訊號；取消以 `call_soon_threadsafe` 立即喚醒 asyncio 等待，任何結束路徑都停止 scanner；`shutdown()` 在 `quit_app` 呼叫並以約 2 秒為限 join。
+- **重複結果**：體重計定住後約 15 秒仍重複廣播同一結果，`ScaleReader` 記住上次「確實送達」的 (address, seq, kg) 與時間，60 秒內相同者略過，繼續等新的量測。
+- **儲存**：`WeightStore` 純 Python，原子寫入（同目錄 mkstemp + fsync + os.replace）；寫入失敗記憶體回滾並拋出例外，UI 以對話框提示並附上該次體重；檔案損毀先備份再從空開始（`corrupt_backup` 供頁面頂端提示）；讀取 OSError、備份失敗、版本較新時不當成空資料，寫入前必須重新成功讀取，否則拋 `WeightStoreError`。體重數值屬個資，不寫入日誌。
+- **身高與 BMI**：身高存在 `config.json` 的 `height_cm`（0 為未設定，有效範圍 50–250，1–49 視為未設定，`utils/config_manager.get_height_cm` 負責安全處理壞值）；設定頁 SpinBox 關閉 keyboardTracking，變更走 signal → `main.py` → `save_config_or_warn`，並即時更新體重頁 BMI。
+- **MainWindow 注入**：`MainWindow(weight_store=None, weight_reader=None)`；未注入時用只存在記憶體的 `WeightStore()`，確保測試與預覽不會碰真實的 `data/weight_log.json`。
+- **不做體脂**：廣播裡的阻抗欄位為固定值，沒有可用資訊，故不估算體脂。
 
 ### 2.3 日曆資料流
 `EventStore` signals → `CalendarView`（`events_changed`、`sync_state_changed`）／`SettingsView`（`sync_state_changed`、`auth_state_changed`）／`SyncStatusBadge`（經 `CalendarView` 轉入 `set_state`）。拉取範圍：月／日視圖以選取日所在月份、週視圖以該週第一天所在月份呼叫 `ensure_month`，`EventStore` 自帶前後各一個月。
