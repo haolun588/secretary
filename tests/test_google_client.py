@@ -195,3 +195,257 @@ def test_save_token_failure_keeps_old_file_and_cleans_tmp(tmp_path):
         google_client.save_token(Bad(), str(path))
     assert path.read_text(encoding="utf-8") == "old"
     assert [p.name for p in tmp_path.iterdir()] == ["token.json"]
+
+
+# ---- scopes / token ----
+
+import json  # noqa: E402
+
+import httplib2  # noqa: E402
+from google.oauth2.credentials import Credentials  # noqa: E402
+from googleapiclient.errors import HttpError  # noqa: E402
+
+CAL = google_client.CALENDAR_SCOPE
+TASKS = google_client.TASKS_SCOPE
+
+
+def _write_token(path, scopes="__omit__", **extra):
+    info = {"token": "tok", "refresh_token": "rt", "client_id": "cid", "client_secret": "cs",
+            "expiry": "2000-01-01T00:00:00Z"}
+    if scopes != "__omit__":
+        info["scopes"] = scopes
+    info.update(extra)
+    path.write_text(json.dumps(info), encoding="utf-8")
+
+
+def test_scopes_constants():
+    assert google_client.SCOPES == [CAL, TASKS]
+    assert TASKS == "https://www.googleapis.com/auth/tasks"
+
+
+def test_load_old_calendar_only_token_keeps_calendar_scope(tmp_path):
+    path = tmp_path / "token.json"
+    _write_token(path, [CAL])
+    creds = google_client.load_credentials(str(path))
+    assert creds is not None
+    assert list(creds.scopes) == [CAL]
+    assert not google_client.has_tasks_scope(creds)
+    # 續約時送出的 scope 也只有日曆（否則 Google 會 invalid_scope）
+    google_client.save_token(creds, str(path))
+    again = google_client.load_credentials(str(path))
+    assert list(again.scopes) == [CAL]
+    assert not google_client.has_tasks_scope(again)
+
+
+def test_load_token_without_scopes_is_calendar_only_and_refreshable(tmp_path):
+    path = tmp_path / "token.json"
+    _write_token(path)
+    creds = google_client.load_credentials(str(path))
+    assert creds is not None  # expired 但有 refresh_token，仍可續約
+    assert list(creds.scopes) == [CAL]
+    assert not google_client.has_tasks_scope(creds)
+    google_client.save_token(creds, str(path))
+    assert json.loads(path.read_text(encoding="utf-8"))["scopes"] == [CAL]
+
+
+def test_load_token_with_both_scopes_has_tasks(tmp_path):
+    path = tmp_path / "token.json"
+    _write_token(path, [CAL, TASKS])
+    creds = google_client.load_credentials(str(path))
+    assert google_client.has_tasks_scope(creds)
+
+
+def test_load_does_not_pass_module_scopes(tmp_path, monkeypatch):
+    path = tmp_path / "token.json"
+    _write_token(path, [CAL])
+    seen = {}
+    real = Credentials.from_authorized_user_info.__func__
+
+    def spy(cls, info, scopes=None):
+        seen["scopes"] = scopes
+        return real(cls, info, scopes)
+
+    monkeypatch.setattr(Credentials, "from_authorized_user_info", classmethod(spy))
+    google_client.load_credentials(str(path))
+    assert seen["scopes"] is None
+
+
+def test_load_bad_token_returns_none(tmp_path):
+    path = tmp_path / "token.json"
+    path.write_text("not json", encoding="utf-8")
+    assert google_client.load_credentials(str(path)) is None
+    assert google_client.load_credentials(str(tmp_path / "missing.json")) is None
+
+
+def test_has_tasks_scope_prefers_granted_scopes():
+    class C:
+        def __init__(self, scopes, granted):
+            self.scopes = scopes
+            self.granted_scopes = granted
+
+    assert google_client.has_tasks_scope(None) is False
+    assert google_client.has_tasks_scope(C(None, None)) is False
+    assert google_client.has_tasks_scope(C([], [])) is False
+    assert google_client.has_tasks_scope(C([CAL, TASKS], None)) is True
+    assert google_client.has_tasks_scope(C([CAL], None)) is False
+    # granted 優先：請求了 tasks 但使用者沒給
+    assert google_client.has_tasks_scope(C([CAL, TASKS], [CAL])) is False
+    assert google_client.has_tasks_scope(C([CAL], [CAL, TASKS])) is True
+
+
+# ---- OAuth：部分授權 ----
+
+def _scope_warning(granted):
+    w = Warning("Scope has changed")
+    w.new_scope = list(granted)
+    w.old_scope = list(google_client.SCOPES)
+    return w
+
+
+def test_oauth_partial_grant_warning_becomes_auth_error_and_keeps_token(oauth_env):
+    holder, cred, token = oauth_env
+    with open(token, "w", encoding="utf-8") as f:
+        f.write("old-token")
+    holder["flow"] = _FakeFlow([_scope_warning([CAL])])
+    with pytest.raises(google_client.AuthError) as info:
+        google_client.run_oauth_flow(cred, token, timeout=5)
+    assert str(info.value) == "未授予全部權限，請重新授權並勾選日曆與 Tasks"
+    assert holder["flow"].ports == [8080]
+    with open(token, encoding="utf-8") as f:
+        assert f.read() == "old-token"
+
+
+def test_oauth_relaxed_but_missing_granted_scopes_is_rejected(oauth_env):
+    holder, cred, token = oauth_env
+    creds = _FakeCreds()
+    creds.granted_scopes = [CAL]
+    holder["flow"] = _FakeFlow([creds])
+    with pytest.raises(google_client.AuthError) as info:
+        google_client.run_oauth_flow(cred, token, timeout=5)
+    assert "未授予全部權限" in str(info.value)
+    assert not os.path.exists(token)
+
+
+def test_oauth_full_grant_is_saved(oauth_env):
+    holder, cred, token = oauth_env
+    creds = _FakeCreds()
+    creds.granted_scopes = [CAL, TASKS]
+    holder["flow"] = _FakeFlow([creds])
+    assert google_client.run_oauth_flow(cred, token, timeout=5) is creds
+    assert os.path.exists(token)
+
+
+def test_oauth_other_warning_or_exception_is_not_misreported(oauth_env):
+    holder, cred, token = oauth_env
+    for err in (Warning("something else"), RuntimeError("boom")):
+        holder["flow"] = _FakeFlow([err])
+        with pytest.raises(google_client.AuthError) as info:
+            google_client.run_oauth_flow(cred, token, timeout=5)
+        assert "未授予全部權限" not in str(info.value)
+
+
+# ---- Tasks API ----
+
+def _http_error(status):
+    return HttpError(httplib2.Response({"status": status}), b"{}")
+
+
+class _TReq:
+    def __init__(self, fn):
+        self.fn = fn
+
+    def execute(self):
+        return self.fn()
+
+
+class _FakeTasks:
+    def __init__(self, open_pages, done_pages):
+        self.pages = {False: list(open_pages), True: list(done_pages)}
+        self.list_calls = []
+        self.calls = []
+        self.delete_error = None
+
+    def list(self, **kw):
+        self.list_calls.append(kw)
+        return _TReq(lambda: self.pages[kw["showCompleted"]].pop(0))
+
+    def insert(self, **kw):
+        self.calls.append(("insert", kw))
+        return _TReq(lambda: {"id": "new", "title": kw["body"]["title"]})
+
+    def patch(self, **kw):
+        self.calls.append(("patch", kw))
+        return _TReq(lambda: {"id": kw["task"], **kw["body"]})
+
+    def delete(self, **kw):
+        self.calls.append(("delete", kw))
+
+        def run():
+            if self.delete_error is not None:
+                raise self.delete_error
+        return _TReq(run)
+
+
+class _TService:
+    def __init__(self, tasks):
+        self._tasks = tasks
+
+    def tasks(self):
+        return self._tasks
+
+
+def test_list_tasks_pages_both_queries_dedupes_and_skips_deleted():
+    tasks = _FakeTasks(
+        [{"items": [{"id": "a"}, {"id": "b"}], "nextPageToken": "p2"},
+         {"items": [{"id": "c"}, {"id": "gone", "deleted": True}]}],
+        [{"items": [{"id": "b", "status": "completed"}, {"id": "d"}], "nextPageToken": "q2"},
+         {"items": [{"id": "e"}]}],
+    )
+    items = google_client.list_tasks(_TService(tasks), "2026-11-19T00:00:00.000Z")
+    assert [i["id"] for i in items] == ["a", "b", "c", "d", "e"]  # b 去重，保留先出現者
+    open_calls = [c for c in tasks.list_calls if c["showCompleted"] is False]
+    done_calls = [c for c in tasks.list_calls if c["showCompleted"] is True]
+    assert len(open_calls) == 2 and len(done_calls) == 2
+    assert open_calls[1]["pageToken"] == "p2" and "pageToken" not in open_calls[0]
+    assert done_calls[1]["pageToken"] == "q2"
+    for call in open_calls + done_calls:
+        assert call["tasklist"] == "@default"
+        assert call["maxResults"] == 100
+    for call in done_calls:
+        assert call["showHidden"] is True
+        assert call["completedMin"] == "2026-11-19T00:00:00.000Z"
+    for call in open_calls:
+        assert "completedMin" not in call
+
+
+def test_insert_patch_delete_task():
+    tasks = _FakeTasks([], [])
+    service = _TService(tasks)
+    assert google_client.insert_task(service, "買牛奶")["id"] == "new"
+    assert tasks.calls[0] == ("insert", {"tasklist": "@default", "body": {"title": "買牛奶"}})
+    google_client.patch_task(service, "t1", {"status": "needsAction", "completed": None})
+    assert tasks.calls[1][1] == {"tasklist": "@default", "task": "t1",
+                                 "body": {"status": "needsAction", "completed": None}}
+    google_client.delete_task(service, "t1")
+    assert tasks.calls[2] == ("delete", {"tasklist": "@default", "task": "t1"})
+
+
+def test_delete_task_404_410_are_success_others_raise():
+    tasks = _FakeTasks([], [])
+    service = _TService(tasks)
+    for status in (404, 410):
+        tasks.delete_error = _http_error(status)
+        google_client.delete_task(service, "x")
+    tasks.delete_error = _http_error(500)
+    with pytest.raises(HttpError):
+        google_client.delete_task(service, "x")
+    tasks.delete_error = TimeoutError()
+    with pytest.raises(TimeoutError):
+        google_client.delete_task(service, "x")
+
+
+def test_build_tasks_service_uses_static_discovery_without_network():
+    creds = Credentials(token="x")
+    service = google_client.build_tasks_service(creds)
+    assert hasattr(service.tasks(), "list")
+    assert hasattr(google_client.build_service(creds), "events")

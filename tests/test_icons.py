@@ -13,7 +13,7 @@ from utils.paths import ASSETS_DIR  # noqa: E402
 REQUIRED = ["calendar", "droplet", "settings", "chevron-left", "chevron-right",
             "chevron-down", "chevron-up", "plus", "refresh", "check", "cloud-off", "alert",
             "map-pin", "clock", "x", "trash", "user", "bell", "log-out", "log-in", "window",
-            "power"]
+            "power", "list-check"]
 
 
 @pytest.fixture(scope="module")

@@ -461,6 +461,36 @@ QLabel#WeightRowKg { font-size: {FONT_SM}px; font-weight: {WEIGHT_SEMIBOLD}; col
 QWidget#WeightChart { background: transparent; }
 """
 
+_TODO = """
+QWidget#TodoPage, QWidget#TodoScrollContent { background: {BG}; }
+QFrame#TodoBanner {
+    background: {SURFACE_2};
+    border: 1px solid {WARNING};
+    border-radius: {RADIUS_MD}px;
+}
+QLabel#TodoBannerText { color: {WARNING}; font-size: {FONT_XS}px; }
+QLabel#TodoCount { font-size: {FONT_XS}px; color: {TEXT_MUTED}; }
+QLabel#TodoStatus { font-size: {FONT_XS}px; color: {TEXT_SECONDARY}; }
+QFrame#TodoCard {
+    background: {SURFACE_1};
+    border: 1px solid {BORDER};
+    border-radius: {RADIUS_MD}px;
+}
+QFrame#TodoRow { background: transparent; border: none; border-top: 1px solid {BORDER}; }
+QFrame#TodoRow[first="true"] { border-top: none; }
+QFrame#TodoRow:hover { background: {HOVER}; }
+QToolButton#TodoCheck, QToolButton#TodoCheck:hover, QToolButton#TodoCheck:pressed {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+QLabel#TodoTitle { font-size: {FONT_SM}px; color: {TEXT_PRIMARY}; }
+QLabel#TodoTitle[done="true"] { color: {TEXT_MUTED}; }
+QLabel#TodoTitle[untitled="true"] { color: {TEXT_MUTED}; }
+QLabel#TodoTitle:focus { color: {ACCENT}; }
+QLineEdit#TodoEdit { min-height: {CONTROL_H}px; }
+"""
+
 _TOAST = """
 QFrame#ToastCard {
     background: {SURFACE_2};
@@ -483,7 +513,7 @@ QToolButton#ToastClose {
 """
 
 _SECTIONS = (_BASE, _BUTTONS, _INPUTS, _CHECK_SWITCH, _MENU, _SCROLLBAR, _TOOLTIP,
-             _NAV, _TOOLBAR, _SEGMENTED, _SYNC_BADGE, _PANEL, _DIALOG, _SETTINGS, _WEIGHT, _TOAST)
+             _NAV, _TOOLBAR, _SEGMENTED, _SYNC_BADGE, _PANEL, _DIALOG, _SETTINGS, _WEIGHT, _TODO, _TOAST)
 
 
 def app_stylesheet():

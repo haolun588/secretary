@@ -47,7 +47,7 @@ class FakeClient:
     def load_credentials(self, token_path):
         return self.creds
 
-    def refresh_if_needed(self, creds, token_path):
+    def refresh_if_needed(self, creds, token_path, save=None):
         return False
 
     def save_token(self, creds, token_path):
@@ -61,6 +61,15 @@ class FakeClient:
 
     def build_service(self, creds):
         return object()
+
+    tasks_scope = True
+
+    def has_tasks_scope(self, creds):
+        return self.tasks_scope
+
+    def build_tasks_service(self, creds):
+        self.calls.append(("build_tasks",))
+        return "tasks-service"
 
     def _maybe_fail(self):
         if self.fail:
@@ -649,3 +658,90 @@ def test_is_authorizing_property(qapp, tmp_path):
     fn, ok, err = pending[0]
     ok(fn())
     assert not store.is_authorizing
+
+
+# ---- 供 TaskStore 使用的介面 ----
+
+def test_has_tasks_access_follows_creds_and_scope(setup):
+    client, store, rec = setup
+    assert store.has_tasks_access is True
+    client.tasks_scope = False
+    assert store.has_tasks_access is False
+    client.tasks_scope = True
+    store.logout()
+    assert store.has_tasks_access is False
+
+
+def test_run_tasks_job_uses_tasks_service_and_shared_runner(qapp, tmp_path):
+    client = FakeClient()
+    used = []
+
+    def runner(fn, ok, err):
+        used.append("api")
+        sync_runner(fn, ok, err)
+
+    store = EventStore(client=client, runner=runner, oauth_runner=sync_runner,
+                       token_path=str(tmp_path / "t.json"), credentials_path=str(tmp_path / "c.json"))
+    store.start()
+    used.clear()
+    results = []
+    store.run_tasks_job(lambda service: service, results.append, results.append)
+    assert results == ["tasks-service"]
+    assert used == ["api"]  # 與日曆共用同一個 runner（同一條執行緒序列化）
+    assert ("build_tasks",) in client.calls
+
+
+def test_run_tasks_job_without_creds_reports_not_authorized(qapp, tmp_path):
+    store = EventStore(client=FakeClient(), runner=sync_runner, oauth_runner=sync_runner,
+                       token_path=str(tmp_path / "t.json"), credentials_path=str(tmp_path / "c.json"))
+    errors = []
+    store.run_tasks_job(lambda s: s, lambda r: errors.append("ok"), errors.append)
+    assert len(errors) == 1 and isinstance(errors[0], es.google_client.AuthError)
+
+
+def test_tasks_refresh_error_clears_credentials_once(setup):
+    from google.auth.exceptions import RefreshError
+    client, store, rec = setup
+    errors = []
+
+    def op(service):
+        raise RefreshError("revoked")
+
+    store.run_tasks_job(op, lambda r: None, errors.append)
+    assert len(errors) == 1
+    assert store.is_authenticated is False
+    assert rec.auth[-1] is False
+
+
+def test_old_job_refresh_error_does_not_clear_new_credentials(qapp, tmp_path):
+    from google.auth.exceptions import RefreshError
+    client = FakeClient()
+    queue = []
+    store = EventStore(client=client, runner=lambda fn, ok, err: queue.append((fn, ok, err)),
+                       oauth_runner=sync_runner, token_path=str(tmp_path / "t.json"),
+                       credentials_path=str(tmp_path / "c.json"))
+    store._creds = FakeCreds()
+    old_creds = store._creds
+    errors = []
+
+    def op(service):
+        raise RefreshError("old")
+
+    store.run_tasks_job(op, lambda r: None, errors.append)
+    # 在舊 job 結果回來前，使用者已重新授權換成新憑證
+    new_creds = FakeCreds()
+    store._creds = new_creds
+    fn, ok, err = queue.pop(0)
+    try:
+        fn()
+    except Exception as e:
+        err(e)
+    assert len(errors) == 1  # on_error 仍會通知呼叫端
+    assert store._creds is new_creds
+    assert old_creds is not new_creds
+
+
+def test_handle_credentials_error_ignores_other_errors(setup):
+    client, store, rec = setup
+    assert store.handle_credentials_error(RuntimeError("x")) is False
+    assert store.is_authenticated

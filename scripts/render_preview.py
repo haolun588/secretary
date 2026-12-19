@@ -124,6 +124,80 @@ class FakeStore(QObject):
         pass
 
 
+class FakeTaskStore(QObject):
+    """TaskStore 的替身：同名 signals 與方法，假資料，不連網。"""
+
+    tasks_changed = pyqtSignal()
+    state_changed = pyqtSignal(str, str)
+    operation_succeeded = pyqtSignal(str, str)
+    operation_failed = pyqtSignal(str, str, str)
+
+    def __init__(self, parent=None, state="ok", message="已同步", with_data=True):
+        super().__init__(parent)
+        self.state = state
+        self.message = message
+        self.loaded = state != "needs_auth"
+        self.is_adding = False
+        self.is_clearing = False
+        self._open = []
+        self._done = []
+        if with_data:
+            self._open = [
+                self._t("t1", "回覆房東關於續約的訊息", notes="記得問押金退還時間"),
+                self._t("t2", "整理報稅需要的文件", notes=""),
+                self._t("t3", "影印身分證", parent="t2"),
+                self._t("t4", "找時間預約牙醫洗牙"),
+                self._t("t5", "很長很長的一段文字用來確認換行不會撐破版面 " + "ABCDEFGHIJ" * 8),
+                self._t("t6", "   "),
+            ]
+            self._done = [
+                self._t("d1", "寄出包裹", done=True),
+                self._t("d2", "更新履歷", done=True),
+            ]
+
+    @staticmethod
+    def _t(task_id, title, notes="", parent=None, done=False):
+        return {"id": task_id, "title": title, "notes": notes, "completed": done,
+                "completed_at": "2026-12-18T08:00:00.000Z" if done else None,
+                "due": None, "parent": parent, "position": task_id}
+
+    def open_tasks(self):
+        return [dict(t) for t in self._open]
+
+    def completed_tasks(self):
+        return [dict(t) for t in self._done]
+
+    def is_pending(self, task_id):
+        return False
+
+    def has_children(self, task_id):
+        return any(t["parent"] == task_id for t in self._open)
+
+    def set_active(self, active):
+        pass
+
+    def refresh(self):
+        pass
+
+    def authorize(self):
+        pass
+
+    def add(self, title):
+        return True
+
+    def set_title(self, task_id, title):
+        return True
+
+    def set_completed(self, task_id, completed):
+        return True
+
+    def delete(self, task_id):
+        return True
+
+    def clear_completed(self):
+        return True
+
+
 class FakeConfig:
     """ConfigManager 的替身：不讀寫磁碟。"""
 
@@ -349,6 +423,33 @@ def build_weight_measuring():
     return _build_weight(True, "measuring")
 
 
+def _build_todo(state="ok", message="已同步", with_data=True, completed_open=True):
+    from ui.main_window import MainWindow
+    from ui.nav_sidebar import PAGE_TODO
+    win = MainWindow(FakeConfig(), FakeStore(), task_store=FakeTaskStore(
+        state=state, message=message, with_data=with_data))
+    win.sidebar.set_countdown(8 * 60 + 42)
+    win.sidebar.set_active_page(PAGE_TODO)
+    win.todo_view.set_completed_open(completed_open)
+    return win
+
+
+def build_todo():
+    return _build_todo()
+
+
+def build_todo_needs_auth():
+    return _build_todo("needs_auth", "待辦需要 Google Tasks 權限，請重新授權", with_data=False)
+
+
+def build_todo_offline():
+    return _build_todo("offline", "網路連線逾時或離線")
+
+
+def build_todo_empty():
+    return _build_todo("ok", "已同步", with_data=False)
+
+
 def _build_settings(authenticated):
     from ui.nav_sidebar import PAGE_SETTINGS
     from ui.main_window import MainWindow
@@ -435,6 +536,11 @@ SCREENS = {
     "weight_empty": (build_weight_empty, theme.WINDOW_W, theme.WINDOW_H),
     "weight_detecting": (build_weight_detecting, theme.WINDOW_W, theme.WINDOW_H),
     "weight_measuring": (build_weight_measuring, theme.WINDOW_W, theme.WINDOW_H),
+    "todo": (build_todo, theme.WINDOW_W, theme.WINDOW_H),
+    "todo_min": (build_todo, theme.WINDOW_MIN_W, theme.WINDOW_MIN_H),
+    "todo_needs_auth": (build_todo_needs_auth, theme.WINDOW_W, theme.WINDOW_H),
+    "todo_offline": (build_todo_offline, theme.WINDOW_W, theme.WINDOW_H),
+    "todo_empty": (build_todo_empty, theme.WINDOW_W, theme.WINDOW_H),
     "settings": (build_settings, theme.WINDOW_W, theme.WINDOW_H),
     "settings_connected": (build_settings_connected, theme.WINDOW_MIN_W, theme.WINDOW_MIN_H),
     "dialog_new": (build_dialog_new, None, None),

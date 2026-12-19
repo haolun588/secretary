@@ -8,7 +8,7 @@
   - 點擊主視窗右上角「✕ (關閉)」按鈕時，攔截 `closeEvent`，**隱藏視窗至系統托盤 (System Tray) 並持續於背景運行**，不直接結束程式。退出程式僅能透過托盤右鍵選單點擊「退出程式」。
 - **開機自動靜默啟動 (Silent Boot Auto-Start)**：
   - Windows 開機自動啟動時代入 `--minimized` 參數，**直接隱藏於背景系統托盤**，不主動跳出主視窗干擾使用者。
-- **左側圖示導覽列 (Icon Navigation)**：52px 圖示列（日曆／喝水／MLB／體重／設定），五者皆為獨立頁面；MLB 頁以 `QWebEngineView` 內嵌外部網頁（需 `PyQt6-WebEngine`，且須在建立 `QApplication` 前 import `PyQt6.QtWebEngineWidgets`）。
+- **左側圖示導覽列 (Icon Navigation)**：52px 圖示列（日曆／待辦／喝水／MLB／體重／設定），六者皆為獨立頁面；MLB 頁以 `QWebEngineView` 內嵌外部網頁（需 `PyQt6-WebEngine`，且須在建立 `QApplication` 前 import `PyQt6.QtWebEngineWidgets`）。
 - **定時喝水提醒**：每 N 分鐘（預設 10 分鐘，可透過 UI 調整）於螢幕右下角彈出 toast，提供「延後 10 分鐘」「已喝」按鈕；有按鈕時顯示至少 8 秒，hover 時暫停倒數，之後淡出 (Fade-out)；多則 toast 由 `ToastStack` 堆疊。
 - **Google 日曆整合與色彩標籤等級對應**：
   - 主介面整合日曆，支援串接 Google Calendar API。
@@ -37,6 +37,7 @@
 - 第三方套件（`googleapiclient`、`google.auth`）的 WARNING 以上訊息會寫入同一個日誌檔。
 - 日誌不得記錄個資：行程標題、自啟命令等內容不寫入 info 以上等級（事件以 Google 回傳的 id 識別）。
 
+- **待辦頁**：側欄「待辦」頁與 Google Tasks 雙向同步，只放沒有期限的提醒；同步原則見第 4 節「待辦（Google Tasks）」。待辦標題屬個資，不寫入日誌。
 - **體重頁與藍牙體重計**：側欄「體重」頁顯示最新體重、BMI、趨勢圖與歷史紀錄；只有按下「開始秤重」才掃描藍牙，詳見 `docs/architecture.md` 2.2.1。體重紀錄存於 `data/weight_log.json`，體重數值屬個資，不寫入日誌。
 
 ### 2.2 UI 規範（主題 token 與樣式）
@@ -78,3 +79,11 @@
 - 網路呼叫（Google API、OAuth）在背景執行緒執行，不阻塞 Qt 主執行緒。
 - 事件時間以系統時區解析與寫入（`services/event_mapping.py`），不寫死 offset。
 - 網路呼叫一律經 `EventStore`（`services/event_store.py`），UI 不直接呼叫 `services/google_client`。
+
+### 待辦（Google Tasks）
+- Google Tasks 為唯一資料來源，只顯示沒有 `due` 的項目；寫入成功後才更新本地，使用 Google 回傳的 id 與內容。
+- 憑證與單一執行緒 runner 由 `EventStore` 獨家持有；`TaskStore` 一律經 `auth_store.run_tasks_job` 呼叫 API，與日曆序列化，不自己持有 creds、不另開執行緒。
+- 載入 token 時不得把 `google_client.SCOPES` 傳給 `from_authorized_user_info`（舊 token 帶新 scope 續約會 `invalid_scope`）；有沒有 Tasks 權限以 `has_tasks_scope` 判斷。
+- 失敗保留舊清單，只改同步狀態；寫入失敗必須提示使用者（`operation_failed` → `main.py` 的 toast + 對話框）。
+- 清除已完成一律逐筆 `tasks.delete`，不使用 `tasks.clear`（會影響有期限的項目）。
+- 登出或換帳號後，舊 session 的結果不得套用；`check_connection` 發出的 `auth_state_changed(True)` 不得清資料。

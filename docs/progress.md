@@ -180,3 +180,16 @@
 - 已知問題：體重趨勢圖資料量很大時（數千筆以上）繪製效能尚未最佳化；掃描途中關閉藍牙，要等到逾時才會提示。
 - 測試狀態：語法檢查通過；`python -m pytest -q`：649 passed。2026-12-19 使用者試用後確認可以（單元測試皆使用假 scanner）。
 - 不做體脂：廣播的阻抗欄位是固定值，沒有可用資訊（見 `docs/dev_logs/20261218_體重分頁.md`）。
+
+## 📌 待辦分頁 Google Tasks (2026-12-19 完成；2026-12-20 使用者實機試用回報正常)
+- [x] 側欄新增「待辦」頁（日曆與喝水之間；頁面順序：日曆 0／待辦 1／喝水 2／MLB 3／體重 4／設定 5，`PAGE_TODO=1`），新增 `assets/icons/list-check.svg`
+- [x] `services/google_client.py`：`TASKS_SCOPE`、`SCOPES` 改為日曆＋Tasks；`load_credentials` 不再傳 SCOPES（舊 token 只授權日曆，帶新 scope 續約會 `invalid_scope`），`has_tasks_scope`、`build_tasks_service`、`list_tasks`（兩次查詢各自分頁、已完成加 `showHidden`、以 id 去重）／`insert_task`／`patch_task`／`delete_task`（404/410 視為成功）；`run_oauth_flow` 使用者取消勾選部分權限時轉 `AuthError` 且不覆寫原 token
+- [x] `services/event_store.py`：新增 `has_tasks_access`、`run_tasks_job`、`handle_credentials_error`（舊 job 的 RefreshError 不清新憑證）；日曆行為不變
+- [x] `services/task_store.py`：`TaskStore`（只顯示沒有 due、子工作排在父項後、已完成最近 30 天、5 分鐘輪詢、單一 fetch＋補抓、session／generation 丟棄過期結果、同 id 寫入忽略重複、逐筆清除已完成、404/410 處理、403 分辨 API 未啟用／權限不足）
+- [x] `ui/todo_view.py`：標題與同步狀態、橫幅（需要授權／離線）、新增輸入列、可捲動清單、行內編輯（失敗後失焦不重送、編輯中不被重建）、可摺疊已完成區與清除已完成；`main.py` 建立 `TaskStore` 並以 danger toast + 對話框提示 `operation_failed`
+- [x] `scripts/render_preview.py` 加入待辦頁預覽（一般／最小視窗／需要授權／離線／空清單，假資料）
+- 測試狀態：語法檢查通過、`python -m pytest -q` 全數通過（新增 `test_task_store.py`、`test_todo_view.py`、`task_fakes.py`，並擴充 google_client／event_store／nav／icons 測試）。
+- **實機驗證**：2026-12-20 使用者實機試用（重新授權、雙向同步、修改／完成／刪除）回報正常。**仍未實機驗證**：403 錯誤實際回應格式、離線、授權失效等少見情境、分頁、官方 app 完成的 hidden 項目。已知：使用者需重新授權一次才會取得 Tasks 權限（舊 token 只有日曆）。
+- 審查後修正（2026-12-20）：寫入遇 RefreshError 時每筆失敗恰好提示一次（排隊中的也各一次，主動登出靜默）、state 為 needs_auth、日曆徽章同步顯示錯誤、編輯文字移到新增輸入框；清除已完成與單筆刪除改為先重抓完整清單複核（有期限的完成子工作、30 天前子工作、過期快取、對話框期間清單變動都不會誤刪）；舊憑證 job 不再把 token 寫回；編輯框忽略右鍵選單與切換視窗失焦、新增完成不搶編輯焦點、編輯中的項目被別處刪除時保留編輯框並提示、編輯中其他列照常更新、編輯儲存中點勾選會在改名完成後套用；清單改為單張卡片＋分隔線、正圓勾選鈕。新增 `tests/test_task_integration.py`（EventStore＋TaskStore＋TodoView 真實物件）。
+- 第三輪複審修正（2026-12-20）：單筆刪除不再被 30 天前已完成的子工作卡死（被擋下時記錄重抓到的子工作，再按一次會出現確認框）；授權失敗時編輯框不再自動重送；登出／重新授權取代排隊中的寫入時提示「登入狀態已變更，這次操作未送出」（日曆與待辦，fetch 靜默）；清除已完成把重抓後不存在的項目視為已移除並一律重新整理。
+- 已知限制：OAuth 回傳額外 scope 時 oauthlib 會連同 token 一起丟 Warning，無法安全救回（不設全域環境變數 `OAUTHLIB_RELAX_TOKEN_SCOPE`），改顯示「授權範圍與預期不同，請重新授權一次」；實務上未使用 incremental auth 時 Google 不會多回 scope。

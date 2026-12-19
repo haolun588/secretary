@@ -32,6 +32,7 @@ from utils.config_manager import ConfigManager, get_height_cm, save_config_or_wa
 from utils.autostart import AutoStartManager
 from services.event_store import EventStore
 from services.scale_reader import ScaleReader
+from services.task_store import TaskStore
 from services.weight_store import WeightStore
 from ui import icons, theme
 from ui.main_window import MainWindow
@@ -99,12 +100,19 @@ class SecretaryApp:
         self.event_store.operation_succeeded.connect(self.on_store_succeeded)
         self.event_store.sync_state_changed.connect(self.on_store_sync_state)
 
+        # 待辦：Google Tasks（API 呼叫經 EventStore 的同一條背景執行緒）。每個失敗的待辦寫入（含授權失效）
+        # 都由 TaskStore.operation_failed 恰好提示一次；EventStore 在 tasks 路徑只更新日曆徽章與授權狀態，不另發 operation_failed
+        self.task_store = TaskStore(self.event_store, parent=self.app)
+
         # 體重：紀錄檔 + 藍牙體重計讀取（平常不掃描，按「開始秤重」才掃）
         self.weight_store = WeightStore(WEIGHT_LOG_PATH)
         self.weight_reader = ScaleReader(parent=self.app)
 
         self.window = MainWindow(config_manager=ConfigManager, event_store=self.event_store,
-                                 weight_store=self.weight_store, weight_reader=self.weight_reader)
+                                 weight_store=self.weight_store, weight_reader=self.weight_reader,
+                                 task_store=self.task_store)
+        # 須在 TodoView 建立之後才連：view 的 slot 要先於會跳對話框的 slot 執行（失焦防重送依賴此順序）
+        self.task_store.operation_failed.connect(self.on_task_failed)
 
         # 設定頁面初始化狀態
         self.window.water_view.chk_water_enabled.setChecked(self.water_enabled)
@@ -226,6 +234,21 @@ class SecretaryApp:
 
         if action in ("add", "update", "delete", "auth") and self.window.isVisible():
             QMessageBox.warning(self.window, "Google 日曆操作失敗", message)
+
+    def on_task_failed(self, action, task_id, message):
+        """待辦寫入失敗提示：danger toast，視窗可見時再跳警告對話框（比照 on_store_failed）。"""
+        try:
+            self.show_toast(
+                title="Google Tasks 操作失敗",
+                message=message,
+                display_time_ms=4000,
+                fade_time_ms=800,
+                kind="danger",
+            )
+        except Exception:
+            logger.exception("顯示待辦失敗提示異常")
+        if self.window.isVisible():
+            QMessageBox.warning(self.window, "Google Tasks 操作失敗", message)
 
     def on_store_succeeded(self, action):
         if action in ("fetch", "check"):

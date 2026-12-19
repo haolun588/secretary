@@ -1,6 +1,6 @@
 """
 ui/main_window.py
-主視窗外框容器：左側窄版導覽列 + 右側頁面堆疊（0=日曆、1=喝水、2=MLB、3=體重、4=設定）。
+主視窗外框容器：左側窄版導覽列 + 右側頁面堆疊（0=日曆、1=待辦、2=喝水、3=MLB、4=體重、5=設定）。
 樣式由全域 QSS（ui/styles.py）負責；此檔只處理版面與頁面切換。
 """
 
@@ -15,6 +15,7 @@ from ui.calendar_view import CalendarView
 from ui.mlb_view import MlbView
 from ui.nav_sidebar import NavSidebar
 from ui.settings_view import SettingsView
+from ui.todo_view import TodoView
 from ui.water_view import WaterView
 from ui.weight_view import WeightView
 from services.weight_store import WeightStore
@@ -31,12 +32,13 @@ _UNCLOAK_DELAY_MS = 30
 
 class MainWindow(QMainWindow):
     def __init__(self, config_manager=None, event_store=None, weight_store=None,
-                 weight_reader=None, parent=None):
+                 weight_reader=None, task_store=None, parent=None):
         super().__init__(parent)
         self.event_store = event_store
         # 未注入時用只存在記憶體的 store，確保測試與預覽不會碰到真實的 data/weight_log.json
         self.weight_store = weight_store if weight_store is not None else WeightStore()
         self.weight_reader = weight_reader
+        self.task_store = task_store
         self.config_manager = config_manager
         self.config = self.config_manager.load_config() if self.config_manager else {}
         self._titlebar_done = False
@@ -68,6 +70,7 @@ class MainWindow(QMainWindow):
         self.stacked_widget = QStackedWidget(self)
 
         self.calendar_view = CalendarView(self.event_store, self)
+        self.todo_view = TodoView(self.task_store, self)
         self.water_view = WaterView(self)
         self.mlb_view = MlbView(self)
         self.weight_view = WeightView(self.weight_store, self.weight_reader,
@@ -75,10 +78,11 @@ class MainWindow(QMainWindow):
         self.settings_view = SettingsView(self.event_store, self)
 
         self.stacked_widget.addWidget(self.calendar_view)  # Index 0: 日曆
-        self.stacked_widget.addWidget(self.water_view)  # Index 1: 喝水
-        self.stacked_widget.addWidget(self.mlb_view)  # Index 2: MLB
-        self.stacked_widget.addWidget(self.weight_view)  # Index 3: 體重
-        self.stacked_widget.addWidget(self.settings_view)  # Index 4: 設定
+        self.stacked_widget.addWidget(self.todo_view)  # Index 1: 待辦
+        self.stacked_widget.addWidget(self.water_view)  # Index 2: 喝水
+        self.stacked_widget.addWidget(self.mlb_view)  # Index 3: MLB
+        self.stacked_widget.addWidget(self.weight_view)  # Index 4: 體重
+        self.stacked_widget.addWidget(self.settings_view)  # Index 5: 設定
 
         main_layout.addWidget(self.stacked_widget, stretch=1)
 

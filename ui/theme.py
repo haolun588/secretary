@@ -117,6 +117,10 @@ SETTINGS_CONTROL_W = 150
 WEIGHT_MAX_W = 840  # 體重頁內容最大寬度
 CHART_H = 240  # 體重趨勢圖高度
 WEIGHT_ROW_H = 44  # 體重歷史列高
+TODO_CHECK = 18  # 待辦圓形勾選鈕直徑
+TODO_CHECK_HIT = 28  # 勾選鈕可點擊範圍
+TODO_CHECK_STROKE = 2  # 勾選鈕外框線寬
+TODO_ROW_MIN_H = 44  # 待辦列最小高度
 CONFIRM_MIN_W = 372
 APP_ICON = 32
 

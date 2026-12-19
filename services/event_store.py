@@ -9,6 +9,7 @@ services/event_store.py
 - 日誌不記錄行程標題等個資，僅記錄 id 與操作種類。
 """
 
+import inspect
 import os
 import socket
 import threading
@@ -28,6 +29,7 @@ logger = get_logger(__name__)
 
 NOT_AUTHORIZED_MESSAGE = "尚未連線 Google 日曆，請先到設定頁授權"
 NETWORK_MESSAGE = "網路連線逾時或離線"
+SUPERSEDED_MESSAGE = "登入狀態已變更，這次操作未送出，請再試一次"
 
 
 class _JobSignals(QObject):
@@ -120,6 +122,10 @@ class DaemonThreadRunner:
         pass
 
 
+class _Superseded(Exception):
+    """排隊中的 job 在執行前，憑證已因登出或重新授權被換掉；結果不再有意義，一律靜默丟棄。"""
+
+
 _STALE = object()  # fetch job 開始時發現已過期，不連網直接回傳
 
 
@@ -152,6 +158,7 @@ class EventStore(QObject):
     operation_failed = pyqtSignal(str, str)     # action, 中文訊息
     operation_succeeded = pyqtSignal(str)       # action
     auth_state_changed = pyqtSignal(bool)
+    credentials_invalid = pyqtSignal()          # 授權失效（RefreshError）清憑證時，先於 auth_state_changed(False) 發出
 
     def __init__(self, client=google_client, runner=None, token_path=TOKEN_PATH,
                  credentials_path=CREDENTIALS_PATH, oauth_runner=None, parent=None):
@@ -162,6 +169,8 @@ class EventStore(QObject):
         self._token_path = token_path
         self._credentials_path = credentials_path
         self._creds = None
+        self._invalid_creds = None  # 因 RefreshError 被清掉的憑證（排隊中的舊 job 據此回報授權失效）
+        self._token_guard = threading.RLock()  # 保護 _creds 的替換與 token 檔的刪除／寫回
         self._events = []
         self._range = None
         self._fetch_gen = 0
@@ -189,38 +198,109 @@ class EventStore(QObject):
                 return i
         return -1
 
-    def _make_job(self, op, is_stale=None):
+    def _save_if_current(self, creds):
+        """只有目前憑證才能寫回 token 檔；已登出、被換掉或授權進行中時略過。
+        檢查與寫入在同一把鎖內，和登出刪檔、授權成功換憑證互斥。"""
+        with self._token_guard:
+            if self._creds is not creds or self._authorizing:
+                return False
+            self._client.save_token(creds, self._token_path)
+            return True
+
+    def _make_job(self, op, is_stale=None, build=None):
         """建立背景工作：續約 → 建 service → 執行 op；結束時 token 有變就寫回。
-        runner 為單一執行緒，所以 creds 的 refresh 與寫檔不會競態。"""
+        runner 為單一執行緒，所以 creds 的 refresh 與寫檔不會競態。
+        build 為 service 建構函式（預設 Calendar；待辦傳 client.build_tasks_service）。"""
         creds = self._creds
         client = self._client
         token_path = self._token_path
+        build_fn = build if build is not None else client.build_service
+        guarded = "save" in inspect.signature(client.refresh_if_needed).parameters
 
         def job():
             if is_stale is not None and is_stale():
                 return _STALE
-            client.refresh_if_needed(creds, token_path)
-            token_before = creds.token
+            if self._creds is not creds:
+                # 排隊期間憑證已被清掉或換掉：授權失效要如實回報，其餘（登出、重新授權）靜默丟棄
+                if self._creds is None and self._invalid_creds is creds:
+                    e = RefreshError("授權已失效")
+                    e._secretary_creds = creds
+                    raise e
+                raise _Superseded()
             try:
-                service = client.build_service(creds)
-                return op(service)
-            finally:
-                if creds.token != token_before:
-                    try:
-                        client.save_token(creds, token_path)
-                    except Exception:
-                        logger.exception("寫回 token 失敗")
+                if guarded:
+                    client.refresh_if_needed(creds, token_path, save=self._save_if_current)
+                else:
+                    client.refresh_if_needed(creds, token_path)
+                token_before = creds.token
+                try:
+                    service = build_fn(creds)
+                    return op(service)
+                finally:
+                    if creds.token != token_before:
+                        try:
+                            self._save_if_current(creds)
+                        except Exception:
+                            logger.exception("寫回 token 失敗")
+            except RefreshError as e:
+                e._secretary_creds = creds  # 標記是哪一份憑證失效，避免舊 job 清掉新憑證
+                raise
         return job
 
+    def handle_credentials_error(self, e):
+        """RefreshError 代表授權已失效：清除憑證並發出 credentials_invalid、auth_state_changed(False)。
+        若該錯誤來自舊憑證（之後已重新授權換成新的），不清除。回傳是否有清除。"""
+        if not isinstance(e, RefreshError):
+            return False
+        with self._token_guard:
+            if self._creds is None:
+                return False
+            used = getattr(e, "_secretary_creds", None)
+            if used is not None and used is not self._creds:
+                return False
+            self._invalid_creds = self._creds
+            self._creds = None
+        self.credentials_invalid.emit()
+        self.auth_state_changed.emit(False)
+        return True
+
+    # ---- 供 TaskStore 使用（憑證與單一執行緒 runner 由本類別獨家持有）----
+    @property
+    def has_tasks_access(self):
+        if self._creds is None:
+            return False
+        check = getattr(self._client, "has_tasks_scope", None)
+        return bool(check(self._creds)) if check is not None else False
+
+    def run_tasks_job(self, op, on_success, on_error):
+        """在同一條背景執行緒（與日曆 API 序列化）執行 op(tasks_service)。
+        失敗時先呼叫 on_error（呼叫端以目前的 session 回報一次），再處理 RefreshError：
+        清憑證並讓日曆徽章也顯示錯誤。"""
+        if self._creds is None:
+            on_error(google_client.AuthError(NOT_AUTHORIZED_MESSAGE))
+            return
+
+        def failed(e):
+            on_error(e)
+            if self.handle_credentials_error(e):
+                self.sync_state_changed.emit("error", describe_error(e))
+
+        self._runner(self._make_job(op, build=self._client.build_tasks_service), on_success, failed)
+
     def _fail(self, action, e, sync_state=None):
+        if isinstance(e, _Superseded):
+            # job 開始前憑證已因登出／重新授權被換掉，這次操作根本沒送出：寫入要提示，fetch/check 靜默。
+            # 不可把同步狀態改成 error。
+            logger.info(f"{action}：憑證已更換，排隊中的操作未送出")
+            if action in ("add", "update", "delete"):
+                self.operation_failed.emit(action, SUPERSEDED_MESSAGE)
+            return
         logger.error(
             f"{action} 失敗：{type(e).__name__}",
             exc_info=(type(e), e, e.__traceback__),
         )
         message = describe_error(e)
-        if isinstance(e, RefreshError) and self._creds is not None:
-            self._creds = None
-            self.auth_state_changed.emit(False)
+        self.handle_credentials_error(e)
         if sync_state is None:
             sync_state = "offline" if _is_network_error(e) else "error"
         self.sync_state_changed.emit(sync_state, message)
@@ -260,8 +340,15 @@ class EventStore(QObject):
         self.sync_state_changed.emit("authorizing", "請在瀏覽器完成 Google 授權")
 
         def on_success(creds):
-            self._authorizing = False
-            self._creds = creds
+            with self._token_guard:
+                self._authorizing = False
+                self._creds = creds
+                self._invalid_creds = None
+            try:
+                # OAuth 存檔在背景執行緒；此處在鎖內再存一次，確保檔案是新憑證（不被舊 job 蓋掉）
+                self._save_if_current(creds)
+            except Exception:
+                logger.exception("授權後寫回 token 失敗")
             self.auth_state_changed.emit(True)
             self.operation_succeeded.emit("auth")
             self.refresh()
@@ -294,13 +381,15 @@ class EventStore(QObject):
 
     def logout(self):
         """刪除本機 token、清空資料（本機檔案操作，在主執行緒執行）。"""
-        try:
-            os.remove(self._token_path)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            logger.exception("刪除 token 失敗")
-        self._creds = None
+        with self._token_guard:
+            try:
+                os.remove(self._token_path)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.exception("刪除 token 失敗")
+            self._creds = None
+            self._invalid_creds = None
         self._events = []
         self._fetch_gen += 1  # 讓進行中的 fetch 結果失效
         self._emit_events()

@@ -7,7 +7,7 @@ pytest.importorskip("PyQt6.QtWidgets")
 
 from ui import theme  # noqa: E402
 from ui.nav_sidebar import (  # noqa: E402
-    PAGE_CALENDAR, PAGE_MLB, PAGE_SETTINGS, PAGE_WATER, PAGE_WEIGHT, NavSidebar, format_countdown,
+    PAGE_CALENDAR, PAGE_MLB, PAGE_SETTINGS, PAGE_TODO, PAGE_WATER, PAGE_WEIGHT, NavSidebar, format_countdown,
 )
 
 
@@ -103,7 +103,7 @@ def test_set_active_page(sidebar):
 
 
 def test_page_constants_follow_button_order():
-    assert (PAGE_CALENDAR, PAGE_WATER, PAGE_MLB, PAGE_WEIGHT, PAGE_SETTINGS) == (0, 1, 2, 3, 4)
+    assert (PAGE_CALENDAR, PAGE_TODO, PAGE_WATER, PAGE_MLB, PAGE_WEIGHT, PAGE_SETTINGS) == (0, 1, 2, 3, 4, 5)
     assert not hasattr(NavSidebar, "water_requested")
 
 
@@ -179,9 +179,11 @@ def test_main_window_sizes_use_tokens(window):
 
 
 def test_main_window_public_attributes(window):
-    assert window.stacked_widget.count() == 5
+    assert window.stacked_widget.count() == 6
     assert window.stacked_widget.widget(PAGE_CALENDAR) is window.calendar_view
+    assert window.stacked_widget.widget(PAGE_TODO) is window.todo_view
     assert window.stacked_widget.widget(PAGE_WATER) is window.water_view
+    assert window.stacked_widget.widget(PAGE_MLB) is window.mlb_view
     assert window.stacked_widget.widget(PAGE_WEIGHT) is window.weight_view
     assert window.stacked_widget.widget(PAGE_SETTINGS) is window.settings_view
     assert window.stacked_widget.currentIndex() == 0
@@ -240,3 +242,36 @@ def test_main_window_default_weight_store_is_in_memory(window):
     """未注入 weight_store 時不得指向真實的 data/weight_log.json。"""
     assert window.weight_store._path is None
     assert window.weight_reader is None
+
+
+def test_todo_button_sits_between_calendar_and_water(sidebar):
+    layout = sidebar.layout()
+    order = [layout.itemAt(i).widget() for i in range(layout.count()) if layout.itemAt(i).widget()]
+    assert order.index(sidebar.btn_calendar) + 1 == order.index(sidebar.btn_todo)
+    assert order.index(sidebar.btn_todo) + 1 == order.index(sidebar.btn_water)
+    assert sidebar.btn_todo.toolTip() == "待辦"
+
+
+def test_todo_button_and_page(window):
+    window.sidebar.btn_todo.click()
+    assert window.stacked_widget.currentWidget() is window.todo_view
+    assert window.sidebar.btn_todo.isChecked()
+    window.sidebar.btn_water.click()
+    assert window.stacked_widget.currentWidget() is window.water_view
+    assert not window.sidebar.btn_todo.isChecked()
+
+
+def test_set_active_page_todo(sidebar):
+    pages = []
+    sidebar.page_changed.connect(pages.append)
+    sidebar.set_active_page(PAGE_TODO)
+    assert sidebar.btn_todo.isChecked()
+    assert pages == [PAGE_TODO]
+
+
+def test_main_window_without_task_store_is_safe(window):
+    assert window.task_store is None
+    window.show()
+    window.sidebar.btn_todo.click()
+    assert window.todo_view.input.isEnabled() is False
+    window.hide()
